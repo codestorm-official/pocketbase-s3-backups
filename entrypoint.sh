@@ -9,8 +9,8 @@ set -e
 : "${LITESTREAM_CONFIG_TEMPLATE:=/etc/litestream.yml.template}"
 : "${LITESTREAM_CONFIG_PATH:=/etc/litestream.yml}"
 : "${LITESTREAM_REPLICA_PATH:=pocketbase/data.db}"
-: "${LITESTREAM_REGION:=us-east-1}"
-: "${LITESTREAM_FORCE_PATH_STYLE:=false}"
+: "${LITESTREAM_REGION:=}"
+: "${LITESTREAM_FORCE_PATH_STYLE:=true}"
 : "${LITESTREAM_RESTORE_ON_START:=false}"
 
 mkdir -p "$DATA_DIR"
@@ -27,6 +27,11 @@ has_litestream_config() {
 }
 
 render_litestream_config() {
+  if [ ! -f "$LITESTREAM_CONFIG_TEMPLATE" ]; then
+    echo "Litestream skipped: config template not found at $LITESTREAM_CONFIG_TEMPLATE"
+    return 1
+  fi
+
   export LITESTREAM_DB_PATH
   export LITESTREAM_BUCKET
   export LITESTREAM_ENDPOINT
@@ -40,20 +45,14 @@ render_litestream_config() {
 }
 
 restore_database_if_needed() {
-  if [ "$LITESTREAM_RESTORE_ON_START" != "true" ]; then
-    return 0
+  if [ "$LITESTREAM_RESTORE_ON_START" = "true" ]; then
+    if [ -f "$LITESTREAM_DB_PATH" ]; then
+      echo "Restore skipped: database already exists at $LITESTREAM_DB_PATH"
+    else
+      echo "Restoring database from Litestream replica..."
+      litestream restore -config "$LITESTREAM_CONFIG_PATH" "$LITESTREAM_DB_PATH" || echo "Restore skipped or no replica found."
+    fi
   fi
-
-  if [ -f "$LITESTREAM_DB_PATH" ]; then
-    echo "Restore skipped: database already exists at $LITESTREAM_DB_PATH"
-    return 0
-  fi
-
-  echo "Restoring database from Litestream replica..."
-  litestream restore \
-    -config "$LITESTREAM_CONFIG_PATH" \
-    -o "$LITESTREAM_DB_PATH" \
-    "$LITESTREAM_DB_PATH"
 }
 
 start_litestream_when_db_exists() {
@@ -68,7 +67,10 @@ start_litestream_when_db_exists() {
     return 0
   fi
 
-  render_litestream_config
+  if ! render_litestream_config; then
+    return 0
+  fi
+
   restore_database_if_needed
 
   if [ ! -f "$LITESTREAM_DB_PATH" ]; then
